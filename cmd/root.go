@@ -250,6 +250,15 @@ func convertValue(value string) interface{} {
 		return nil
 	}
 
+	// Handle nested maps (recursively parse them)
+	if strings.HasPrefix(value, "map[") && strings.HasSuffix(value, "]") {
+		nestedMap, err := parseGoMapString(value)
+		if err == nil {
+			return nestedMap
+		}
+		// If parsing fails, fall through to treat as string
+	}
+
 	// Handle booleans
 	if value == "true" {
 		return true
