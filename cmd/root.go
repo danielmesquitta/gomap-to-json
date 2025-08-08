@@ -1,5 +1,5 @@
 /*
-Copyright © 2025 NAME HERE <EMAIL ADDRESS>
+Copyright © 2025 Daniel Mesquita <danielmesquitta123@gmail.com>
 */
 package cmd
 
@@ -197,7 +197,9 @@ func parseKeyValuePairs(content string) ([]string, error) {
 	var inQuotes bool
 	var quoteChar rune
 
-	for _, char := range content {
+	runes := []rune(content)
+
+	for i, char := range runes {
 		switch char {
 		case '"', '\'':
 			if !inQuotes {
@@ -207,24 +209,27 @@ func parseKeyValuePairs(content string) ([]string, error) {
 				inQuotes = false
 			}
 			current.WriteRune(char)
-		case '<':
+		case '[', '<', '(':
 			if !inQuotes {
 				depth++
 			}
 			current.WriteRune(char)
-		case '>':
+		case ']', '>', ')':
 			if !inQuotes {
 				depth--
 			}
 			current.WriteRune(char)
 		case ' ':
 			if !inQuotes && depth == 0 {
-				// Check if this space separates key:value pairs
-				currentStr := strings.TrimSpace(current.String())
-				if currentStr != "" && strings.Contains(currentStr, ":") {
-					pairs = append(pairs, currentStr)
-					current.Reset()
-				} else if currentStr != "" {
+				// Look ahead to see if the next non-space content starts with a valid key
+				if isStartOfNewKeyValuePair(runes, i) {
+					// This space separates key:value pairs
+					currentStr := strings.TrimSpace(current.String())
+					if currentStr != "" {
+						pairs = append(pairs, currentStr)
+						current.Reset()
+					}
+				} else {
 					current.WriteRune(char)
 				}
 			} else {
@@ -244,6 +249,37 @@ func parseKeyValuePairs(content string) ([]string, error) {
 	return pairs, nil
 }
 
+// isStartOfNewKeyValuePair checks if the content after the current position starts a new key:value pair
+func isStartOfNewKeyValuePair(runes []rune, currentIndex int) bool {
+	// Skip spaces
+	i := currentIndex + 1
+	for i < len(runes) && runes[i] == ' ' {
+		i++
+	}
+
+	if i >= len(runes) {
+		return false
+	}
+
+	// Look for a pattern like "key:" (identifier followed by colon)
+	// Read until we find a colon, space, or special character
+	j := i
+	foundColon := false
+	for j < len(runes) {
+		r := runes[j]
+		if r == ':' {
+			foundColon = true
+			break
+		}
+		if r == ' ' || r == '[' || r == ']' || r == '(' || r == ')' || r == '<' || r == '>' {
+			break
+		}
+		j++
+	}
+
+	return foundColon && j > i // We found a colon and there was at least one character before it
+}
+
 func convertValue(value string) interface{} {
 	// Handle nil
 	if value == "<nil>" {
@@ -255,6 +291,15 @@ func convertValue(value string) interface{} {
 		nestedMap, err := parseGoMapString(value)
 		if err == nil {
 			return nestedMap
+		}
+		// If parsing fails, fall through to treat as string
+	}
+
+	// Handle arrays/slices
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		arrayValue, err := parseGoArrayString(value)
+		if err == nil {
+			return arrayValue
 		}
 		// If parsing fails, fall through to treat as string
 	}
@@ -285,4 +330,85 @@ func convertValue(value string) interface{} {
 
 	// Default to string
 	return value
+}
+
+// parseGoArrayString parses a Go array/slice string representation
+func parseGoArrayString(input string) ([]interface{}, error) {
+	// Remove outer [ ] wrapper
+	if !strings.HasPrefix(input, "[") || !strings.HasSuffix(input, "]") {
+		return nil, fmt.Errorf("input does not match Go array format: expected [...], got: %s", input)
+	}
+
+	content := input[1 : len(input)-1]
+	content = strings.TrimSpace(content)
+
+	if content == "" {
+		return []interface{}{}, nil
+	}
+
+	// Parse array elements
+	elements, err := parseArrayElements(content)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]interface{}, len(elements))
+	for i, element := range elements {
+		result[i] = convertValue(strings.TrimSpace(element))
+	}
+
+	return result, nil
+}
+
+// parseArrayElements parses elements within an array, handling nested structures
+func parseArrayElements(content string) ([]string, error) {
+	var elements []string
+	var current strings.Builder
+	var depth int
+	var inQuotes bool
+	var quoteChar rune
+
+	for _, char := range content {
+		switch char {
+		case '"', '\'':
+			if !inQuotes {
+				inQuotes = true
+				quoteChar = char
+			} else if char == quoteChar {
+				inQuotes = false
+			}
+			current.WriteRune(char)
+		case '[', '<', '(':
+			if !inQuotes {
+				depth++
+			}
+			current.WriteRune(char)
+		case ']', '>', ')':
+			if !inQuotes {
+				depth--
+			}
+			current.WriteRune(char)
+		case ' ':
+			if !inQuotes && depth == 0 {
+				// Space separates array elements
+				currentStr := strings.TrimSpace(current.String())
+				if currentStr != "" {
+					elements = append(elements, currentStr)
+					current.Reset()
+				}
+			} else {
+				current.WriteRune(char)
+			}
+		default:
+			current.WriteRune(char)
+		}
+	}
+
+	// Add the last element
+	currentStr := strings.TrimSpace(current.String())
+	if currentStr != "" {
+		elements = append(elements, currentStr)
+	}
+
+	return elements, nil
 }
